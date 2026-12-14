@@ -19,4 +19,5 @@ Static, offline-capable web app (`index.html`, `sw.js`, `manifest.webmanifest`, 
 - Sign-off date and time fill in with the projected sign-off until Martin types the actual time. Its table shows "Projected" and "Total allowable" in both zones.
 - Sign-off has its own time zone, defaulting to the destination. Time zone data comes from the phone's built-in `Intl` API.
 - Fields fill themselves from what's entered higher up: departure date from the sign-on date (next day if departure is earlier in the day), landing from departure and flight time, sign-off from the projection, and flight time from "Your past trips" (each route remembers its last flight time).
+- Projected sign-off is 30 minutes after engine shutdown (the projected landing), plus any "After landing" extra time.
 - Annu chose a shared online database for storing duties (not built yet).

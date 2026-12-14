@@ -241,11 +241,11 @@
       <div class="dur"><input id="flightH" type="number" inputmode="numeric" min="0" max="48" placeholder="0" aria-label="Flight time hours"><span>h</span><input id="flightM" type="number" inputmode="numeric" min="0" max="59" placeholder="00" aria-label="Flight time minutes"><span>m</span></div>
     </div>
     <div class="row">
-      <label for="landDate">Projected landing date</label>
+      <label for="landDate">Projected landing (engine shutdown) date</label>
       <input type="date" id="landDate">
     </div>
     <div class="row">
-      <label for="landTime">Projected landing time</label>
+      <label for="landTime">Projected landing (engine shutdown) time</label>
       <input type="time" id="landTime" step="60">
     </div>
     <div class="row">
@@ -306,6 +306,8 @@
 <script>
   const DEFAULT_LIMIT = 20 * 60 + 30;
   const WARN_MINUTES = 60;
+  // Crew sign off 30 minutes after engine shutdown.
+  const SIGN_OFF_AFTER_SHUTDOWN = 30;
   // Reasons for extra time. Most push the landing back; "after" ones only push the sign-off.
   const REASONS = [
     ["delay", "Delay before take-off"],
@@ -343,15 +345,16 @@
 
   // Projected duty in minutes.
   // With a scheduled departure, the day is a timeline: departure + flight time + extra time before landing
-  // gives the landing, then extra time after landing is added before sign-off.
+  // gives the landing (engine shutdown), then sign-off is 30 minutes later plus any extra time after landing.
   // Without one, everything entered is time still to come on top of time on duty so far.
   function projectDuty({ signOn, soFar, dep, flight, before, after, landOverride }) {
     if (dep && signOn) {
       const landing = landOverride || new Date(dep.getTime() + (flight + before) * 60000);
-      const signOff = new Date(landing.getTime() + after * 60000);
+      const signOff = new Date(landing.getTime() + (SIGN_OFF_AFTER_SHUTDOWN + after) * 60000);
       return { total: Math.round((signOff.getTime() - signOn.getTime()) / 60000), landing };
     }
-    return { total: soFar + flight + before + after, landing: landOverride };
+    const postFlight = flight ? SIGN_OFF_AFTER_SHUTDOWN : 0;
+    return { total: soFar + flight + before + after + postFlight, landing: landOverride };
   }
 
   function calcDuty({ signOn, total, limit }) {
@@ -584,7 +587,7 @@
     document.getElementById("fEndLabel").textContent = actualOff ? "Signed off" : "Projected sign-off";
     document.getElementById("signOffHint").textContent = actualOff
       ? "Actual sign-off recorded. The duty above is now the actual duty."
-      : "Filled in with the projected sign-off. Change it to the actual time when the crew sign off.";
+      : "Filled in with the projected sign-off: 30 minutes after engine shutdown. Change it to the actual time when the crew sign off.";
     document.getElementById("offNote").innerHTML = manualOff
       ? '<span class="manual">Actual time.</span> Not the projection.'
       : "Projected, in " + signOffPlace.city + " time.";
