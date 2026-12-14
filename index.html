@@ -136,7 +136,9 @@
   .results .code { font-family: var(--font-data); font-weight: 600; min-width: 3.2em; }
   .results .meta { margin-left: auto; color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
   .recent { display: flex; flex-wrap: wrap; gap: 8px; }
-  .recent:empty { display: none; }
+  .past { display: grid; gap: 6px; }
+  .past[hidden] { display: none; }
+  .past-label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
   .recent button { min-height: 36px; padding: 6px 12px; font-family: var(--font-data); font-size: 0.85rem; }
   .conv { overflow-x: auto; }
   .conv table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
@@ -204,7 +206,10 @@
       <span class="zone-tag" id="toTag"></span>
       <ul class="results" id="toResults" role="listbox" hidden></ul>
     </div>
-    <div class="recent" id="recentRoutes"></div>
+    <div class="past" id="pastTrips" hidden>
+      <span class="past-label">Your past trips</span>
+      <div class="recent" id="recentRoutes"></div>
+    </div>
     <div class="conv" id="signOnConv"></div>
     <div class="row">
       <label for="sofarH">Time on duty so far</label>
@@ -222,6 +227,10 @@
     <div class="row">
       <label for="depDate">Scheduled departure date</label>
       <input type="date" id="depDate">
+    </div>
+    <div class="row">
+      <span class="clock-note" id="depNote"></span>
+      <button type="button" id="useSignOnDate" hidden>Use sign-on date</button>
     </div>
     <div class="row">
       <label for="depTime">Scheduled departure time</label>
@@ -474,6 +483,7 @@
 
   let manualSoFar = false;
   let manualLanding = false;
+  let manualDepDate = false;
   let manualOff = false;
 
   function load(key) {
@@ -533,10 +543,23 @@
     document.getElementById(id).innerHTML = "<table><thead><tr><th></th>" + head + "</tr></thead><tbody>" + body + "</tbody></table>";
   }
 
+  // Departure is on the sign-on date, or the next day if it is earlier in the day than sign-on.
+  function fillDepDate() {
+    const onDate = document.getElementById("signOnDate").value;
+    const onTime = document.getElementById("signOnTime").value;
+    const depTime = document.getElementById("depTime").value;
+    let date = onDate;
+    if (onDate && onTime && depTime && depTime < onTime) {
+      date = new Date(new Date(onDate + "T00:00:00Z").getTime() + 86400000).toISOString().slice(0, 10);
+    }
+    document.getElementById("depDate").value = date;
+  }
+
   function render() {
     syncClock();
     const signOn = readDateTime("signOnDate", "signOnTime", onZone);
     const soFar = readDur("sofarH", "sofarM");
+    if (!manualDepDate) fillDepDate();
     const dep = readDateTime("depDate", "depTime", zone);
     const flight = readDur("flightH", "flightM");
     let before = 0, after = 0;
@@ -569,8 +592,13 @@
 
     document.getElementById("landNote").innerHTML = manualLanding
       ? '<span class="manual">Entered by hand.</span>' + (dep ? " Not using departure and flight time." : "")
-      : dep ? "Departure + flight time + extra time before landing." : "Enter the scheduled departure to work this out.";
+      : dep ? "Departure + flight time + extra time before landing." : "Enter the scheduled departure time to work this out.";
     document.getElementById("useCalcLanding").hidden = !(manualLanding && dep);
+    document.getElementById("depNote").innerHTML = manualDepDate
+      ? '<span class="manual">Entered by hand.</span>'
+      : "Filled in from the sign-on date.";
+    document.getElementById("useSignOnDate").hidden = !manualDepDate;
+    if (flight) rememberFlight(flight);
     document.getElementById("flightHint").textContent =
       "Departure in " + fromPlace.city + " time. Landing in " + toPlace.city + " time.";
     document.getElementById("extraHint").textContent = dep
@@ -618,7 +646,7 @@
   function saveDuty() {
     const values = {};
     for (const id of DUTY_FIELDS) values[id] = document.getElementById(id).value;
-    save("dutyCurrent", JSON.stringify({ values, manualSoFar, manualLanding, manualOff, extras: readExtras(), off: signOffPlace.id }));
+    save("dutyCurrent", JSON.stringify({ values, manualSoFar, manualLanding, manualOff, manualDepDate, extras: readExtras(), off: signOffPlace.id }));
   }
   function restoreDuty() {
     let d;
@@ -628,6 +656,8 @@
     manualSoFar = !!d.manualSoFar;
     manualLanding = !!d.manualLanding;
     manualOff = !!d.manualOff;
+    // Older saves had no flag: keep a departure date that differs from the sign-on date.
+    manualDepDate = typeof d.manualDepDate === "boolean" ? d.manualDepDate : !!d.values.depDate && d.values.depDate !== d.values.signOnDate;
     setExtras(Array.isArray(d.extras) ? d.extras : []);
     setSignZones(fromPlace, placeById(d.off) || toPlace);
     showPlaces();
@@ -645,6 +675,7 @@
     manualSoFar = false;
     manualLanding = false;
     manualOff = false;
+    manualDepDate = false;
     showPlaces();
     render();
   }
@@ -691,24 +722,39 @@
   function recentPlaces() {
     return loadRecent().flat().map(placeById);
   }
+  // Each past trip is [from, to, flight minutes]; the flight time is the last one entered for that route.
+  const pastFlight = (from, to) => (loadRecent().find((r) => r[0] === from.id && r[1] === to.id) || [])[2] || 0;
   function rememberRoute() {
     if (fromPlace.id === toPlace.id) return;
+    const flight = pastFlight(fromPlace, toPlace);
     const routes = loadRecent().filter((r) => !(r[0] === fromPlace.id && r[1] === toPlace.id));
-    routes.unshift([fromPlace.id, toPlace.id]);
-    save("dutyRecentRoutes", JSON.stringify(routes.slice(0, 4)));
+    routes.unshift(flight ? [fromPlace.id, toPlace.id, flight] : [fromPlace.id, toPlace.id]);
+    save("dutyRecentRoutes", JSON.stringify(routes.slice(0, 6)));
+  }
+  function rememberFlight(mins) {
+    if (fromPlace.id === toPlace.id || pastFlight(fromPlace, toPlace) === mins) return;
+    const routes = loadRecent().filter((r) => !(r[0] === fromPlace.id && r[1] === toPlace.id));
+    routes.unshift([fromPlace.id, toPlace.id, mins]);
+    save("dutyRecentRoutes", JSON.stringify(routes.slice(0, 6)));
+    renderRecent();
   }
   function renderRecent() {
     const box = document.getElementById("recentRoutes");
     box.innerHTML = "";
-    for (const [f, t] of loadRecent()) {
+    for (const [f, t, flight] of loadRecent()) {
       if (f === fromPlace.id && t === toPlace.id) continue;
       const a = placeById(f), b = placeById(t);
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.textContent = (a.code || a.city) + " → " + (b.code || b.city);
-      btn.addEventListener("click", () => setRoute(a, b));
+      btn.textContent = (a.code || a.city) + " → " + (b.code || b.city) + (flight ? " · " + fmt(flight) : "");
+      // Picking a past trip also brings back its flight time.
+      btn.addEventListener("click", () => {
+        if (flight) writeDur("flightH", "flightM", flight);
+        setRoute(a, b);
+      });
       box.appendChild(btn);
     }
+    document.getElementById("pastTrips").hidden = !box.children.length;
   }
 
   // Typed dates and times are kept and read in the new zones.
@@ -718,6 +764,8 @@
     zone = from.tz;
     arrZone = to.tz;
     setSignZones(from, to);
+    // A route flown before fills in its flight time if none is entered yet.
+    if (!readDur("flightH", "flightM") && pastFlight(from, to)) writeDur("flightH", "flightM", pastFlight(from, to));
     save("dutyFrom", from.id);
     save("dutyTo", to.id);
     rememberRoute();
@@ -808,7 +856,9 @@
   for (const id of ["landDate", "landTime"]) {
     document.getElementById(id).addEventListener("input", () => { manualLanding = true; render(); });
   }
-  for (const id of ["depDate", "depTime", "flightH", "flightM"]) {
+  document.getElementById("depDate").addEventListener("input", () => { manualDepDate = true; render(); });
+  document.getElementById("useSignOnDate").addEventListener("click", () => { manualDepDate = false; render(); });
+  for (const id of ["depTime", "flightH", "flightM"]) {
     document.getElementById(id).addEventListener("input", render);
   }
   for (const id of ["offDate", "offTime"]) {
